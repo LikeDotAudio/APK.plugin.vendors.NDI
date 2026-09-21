@@ -39,4 +39,4 @@ serde_json = "1"
 
 # sanitize_segment + broker credentials: the one topic-level sanitiser and the
 # one place broker auth is read, for the whole namespace.
-apkaudio-contracts = { path = "../../APK:BareMetal/SRC/contracts/rust" }
+apkaudio-contracts = { path = "../../../BareMetal/SRC/contracts/rust" }

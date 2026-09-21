@@ -9,7 +9,7 @@ NDI — Access Manager configuration, Discovery Server management and SDK-free s
 | **Workspace** | its own (`SRC/Cargo.toml` carries `[workspace]` and `SRC/Cargo.lock`) — NOT a member of the plugin workspace, so the shared plugin image does not compile it |
 | **Talks to** | NDI's own config files and Discovery Server; not the bus |
 
-Was `Vendors/NDI/` in the retired VENDORS repository. It is filed as a plugin because it is one-per-vendor like the other `APK:plugin:*` stacks; it becomes a container when one of its binaries has a headless role and a line in `APK:plugins:Build`.
+Was `Vendors/NDI/` in the retired VENDORS repository. It is filed as a plugin because it is one-per-vendor like the other `APK:plugin:*` stacks; it becomes a container when one of its binaries has a headless role and a line in `APK:discovery`.
 
 ---
 
