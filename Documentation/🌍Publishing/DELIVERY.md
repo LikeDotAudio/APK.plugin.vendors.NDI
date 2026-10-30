@@ -11,7 +11,7 @@ with every other plugin.
 ## Shipped
 
 As `Plugin-NDI` from `Docker/docker-compose.yml` (profile `vendors`, host network), running `apk-ndi`
-from `apk-plugins:local`. It starts with the other plugins once `DISCOVERY.Engine/Docker/docker-compose.yml`
+from `apk-plugins:local`. It starts with the other plugins: `DISCOVERY.Engine/Docker/docker-compose.yml`
 `include:`s that file. There is no live URL. The repository
 (https://github.com/LikeDotAudio/APK.plugin.vendors.NDI.git) is pushed with every other submodule by
 `.apk.scripts/deploy_all.py`.
