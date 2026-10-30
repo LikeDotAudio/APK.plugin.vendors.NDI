@@ -2,6 +2,8 @@
 
 NDI — Access Manager configuration, Discovery Server management and SDK-free stream validation.
 
+**Wiki:** [Documentation/README.md](Documentation/README.md) — principles, architecture, delivery.
+
 | | |
 |---|---|
 | **Recipe** | none yet — no `Docker/`. The crate has three command-line binaries and nothing builds them into an image or runs them |
