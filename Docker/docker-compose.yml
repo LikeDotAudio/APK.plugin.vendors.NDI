@@ -1,0 +1,38 @@
+# PLUGIN.NDI — the standing NDI watch, one container (PLAN-3405.01).
+#     COMPOSE_PROFILES=vendors docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.NDI/Docker/docker-compose.yml' up -d --build
+# Normally started with the other plugins, by node role (see discovery):
+#     COMPOSE_PROFILES=vendors docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' up -d
+# The image, the capability floor, the broker variables and the healthcheck are
+# the base service in DISCOVERY.Engine/Docker/plugin-base.yml; this file says
+# only what is THIS plugin's. Host network, because `_ndi._tcp` is mDNS and
+# mDNS is link-local multicast. No capabilities: the browse, the Discovery
+# Server probe and the sweep are ordinary sockets.
+#
+# `apk-ndi` runs the watch; the three tools ride in the same image and run
+# one-shot against the same container:
+#     docker exec Plugin-NDI ndi-validate --target <host>
+
+# ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
+name: apk-audio
+
+# This file is a plugin stack: one runner binary on the shared plugin image.
+x-apk-plugin: true
+
+services:
+  ndi:
+    extends:
+      file: "../../../DISCOVERY.Engine/Docker/plugin-base.yml"
+      service: plugin-host
+    container_name: Plugin-NDI
+    command: ["apk-ndi"]
+    profiles: [vendors]
+
+volumes:
+  # LOGGER STORAGE — owned by DATABASE.volume.Log-STORAGE, which binds it onto
+  # Documentation/LOGS and is up first in the pod. NOT `external:` (PLAN-3399.01),
+  # so this file's own `up` also works on a clean host: compose uses the volume
+  # if it exists and makes a plain one if it does not.
+  apk-audio-logs:
+    name: apk-audio-logs
+  mac-lookup-cache:
+    name: apk-audio-mac-lookup-cache

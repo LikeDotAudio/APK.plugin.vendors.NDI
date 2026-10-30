@@ -11,13 +11,18 @@
 //! than estimated — [`validate::UNDETERMINED_WITHOUT_SDK`] is that list, and it
 //! includes the embedded audio channel count.
 //!
-//! It must not be given a caller: `Vendors/README.md`'s exit condition makes a
-//! caller the thing that turns research into a crate that has to move.
+//! It has one caller since PLAN-3405.01: [`agent::run_discovery_agent`], the
+//! standing watch `apk-ndi` runs on apk-plugin-runner in the shared plugin
+//! image. The three command-line tools stay as they were.
 
 pub mod access;
+pub mod agent;
 pub mod discovery;
 pub mod mqtt;
+pub mod self_test;
 pub mod validate;
+
+pub use agent::run_discovery_agent;
 
 pub use access::{AccessConfig, Drift, Policy};
 pub use discovery::{DiscoveryServer, NdiSource, Seen, ServerHealth};

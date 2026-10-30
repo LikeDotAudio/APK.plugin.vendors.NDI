@@ -6,12 +6,12 @@ NDI — Access Manager configuration, Discovery Server management and SDK-free s
 
 | | |
 |---|---|
-| **Recipe** | none yet — no `Docker/`. The crate has three command-line binaries and nothing builds them into an image or runs them |
-| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.vendors.NDI.git) — crate `apkaudio-ndi`, bins `ndi-access`, `ndi-discovery`, `ndi-validate` |
-| **Workspace** | its own (`SRC/Cargo.toml` carries `[workspace]` and `SRC/Cargo.lock`) — NOT a member of the plugin workspace, so the shared plugin image does not compile it. No `config.ini`, so no runner and no config publication |
-| **Talks to** | NDI's own `ndi-config.v1.json`; mDNS `_ndi._tcp`; TCP to sources (from port 5960) and Discovery Servers (5959); the broker **only** with `ndi-discovery --publish` |
+| **Recipe** | `Docker/docker-compose.yml` — `Plugin-NDI`, extends `plugin-host` from `DISCOVERY.Engine/Docker/plugin-base.yml`, profile `vendors`, runs `apk-ndi` from the shared `apk-plugins:local` image |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.vendors.NDI.git) — crate `apkaudio-ndi`, bins `apk-ndi` (the standing watch, on `apk-plugin-runner`), `ndi-access`, `ndi-discovery`, `ndi-validate` |
+| **Workspace** | a member of the plugin workspace `DISCOVERY.Engine/SRC/Cargo.toml` (its lockfile, no `Cargo.lock` here). `SRC/config.ini` `[ndi]` is the agent's settings, published by the runner at `APK.audio/System/Protocols/ndi/config`, with `incoming/api` beside it |
+| **Talks to** | NDI's own `ndi-config.v1.json`; mDNS `_ndi._tcp`; TCP to sources (from port 5960) and Discovery Servers (5959); the broker from `apk-ndi` every `interval_s`, and from `ndi-discovery --publish` |
 
-Was `Vendors/NDI/` in the retired VENDORS repository. It is filed as a plugin because it is one-per-vendor like the other `APK:plugin:*` stacks; it becomes a container when one of its binaries has a headless role and a line in the discovery engine's compose.
+Was `Vendors/NDI/` in the retired VENDORS repository. It is filed as a plugin because it is one-per-vendor like the other `APK:plugin:*` stacks. Since PLAN-3405.01 it is a container: `apk-ndi` runs the discovery pass on a loop, and the three tools ride in the same image (`docker exec Plugin-NDI ndi-validate …`).
 
 There is no NDI SDK here, on purpose: libndi is a proprietary redistributable
 that is not on this bench and not vendored. Everything this crate does is
@@ -46,9 +46,9 @@ shipping subtree would be a second writer.
 ## Build, test
 
 ```sh
-cd PODS/POD.THICK/PLUGINS/PLUGIN.NDI/SRC
-cargo test            # 34 passed, 2026-10-30
-cargo build --bins
+cd PODS/POD.THICK/DISCOVERY.Engine/SRC        # the workspace it is a member of
+cargo test -p apkaudio-ndi                    # 42 passed, 2026-10-30
+cargo build -p apkaudio-ndi --bins
 ```
 
 ## Philosophy
@@ -65,9 +65,13 @@ What this code actually does, and where it does it.
   on drift, a silent Discovery Server or a failed route — `src/bin/*.rs`.
 * **Say what mDNS cannot see.** A unicast sweep finds sources on the far side of
   a router, and the difference is reported — `src/discovery.rs`.
-* **Research stays out of the shipping tree.** It publishes only on request,
-  under `System/Vendors/NDI`, and carries no `config.ini` so nothing registers
-  it as a module — `src/mqtt.rs`, `SRC/Cargo.toml`.
+* **Findings stay in the vendor tree.** What it finds is published under
+  `System/Vendors/NDI`, never `System/Protocols/`; only the runner's own
+  config, status and `incoming/api` sit at `System/Protocols/ndi` — `src/mqtt.rs`,
+  `SRC/config.ini`.
+* **A source that stopped answering is marked offline the next pass.** Each
+  pass compares with the last and publishes `online = false` for what left —
+  `departed`, `src/agent.rs`.
 * **Retained state carries its age.** Every retained record has `last_seen`,
   and absent fields are published empty — `src/mqtt.rs`.
 

@@ -1,17 +1,14 @@
 # apkaudio-ndi — NDI discovery, Access Manager configuration and stream
 # validation, with NO NDI SDK on the machine.
 #
-# Its own workspace, and NOT A MODULE OF THE BUS. The stated reason used to be
-# that the BareMetal workspace root is not an ancestor of `Vendors/` -- that was
-# never the constraint and is now plainly false: three crates under `Vendors/`
-# are members of it. The real reason is that this crate does not belong to the
-# protocol taxonomy. It carries no `config.ini`, so the orchestrator's module
-# walk skips it by construction, and `src/mqtt.rs` publishes under
-# `APK.audio/System/Vendors/NDI` rather than `System/Protocols/` on purpose.
-# PLAN-403.01 moved `Vendors/Netgear` down one level into
-# `apkaudio-netgear/` so the walk could reach it and RULED THAT THIS CRATE DOES
-# NOT MOVE: there is nothing here for the config publisher to publish, and
-# giving it a kind prefix would only put an empty module on the register.
+# A MEMBER OF THE PLUGIN WORKSPACE (PLAN-3405.01, owner decision 2026-10-30).
+# It was its own workspace with its own Cargo.lock, which let its code drift
+# from the contracts every other crate is checked against, and nothing built or
+# ran it. Now `DISCOVERY.Engine/SRC/Cargo.toml` lists it, the shared plugin
+# image builds its four binaries, and `apk-ndi` runs the standing watch on
+# apk-plugin-runner (Docker/docker-compose.yml, profile `vendors`). Its finds
+# still publish under `APK.audio/System/Vendors/NDI`, not `System/Protocols/`;
+# only the runner's config / status / incoming/api sit at `Protocols/ndi`.
 #
 # There is deliberately no `ndi-sdk` feature and no bindgen. libndi is a
 # proprietary redistributable that is not on this bench and is not vendored
@@ -21,12 +18,15 @@
 [package]
 name = "apkaudio-ndi"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
+workspace = "../../../DISCOVERY.Engine/SRC"
 description = "NDI Access Manager configuration, Discovery Server management and SDK-free stream validation for APK.audio"
 
-[workspace]
 
 [dependencies]
+# The container entry point in src/bin/apk-ndi.rs, and the ini parser the
+# agent's Settings share with the config the runner publishes.
+apk-plugin-runner = { path = "../../../DISCOVERY.Engine/SRC/RUNNER" }
 # Same versions as the other vendor agent, so the two crates share one
 # resolution of the mDNS and MQTT stacks rather than each pinning its own.
 mdns-sd = "0.20"
