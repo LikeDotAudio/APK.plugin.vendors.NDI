@@ -30,6 +30,10 @@ services:
       service: plugin-host
     container_name: Plugin-NDI
     labels:
+      # HOW THE DISCOVERY ENGINE RAISES IT (ROAD-3437 step 3A): its launch table
+      # is these two labels, equal to config.ini [ndi] raise/serves (check.sh raise-labels).
+      audio.apk.raise: "compose"
+      audio.apk.serves: "ndi"
       audio.apk.purpose: "NDI discovery: mDNS browse, Discovery Servers and an optional subnet sweep"
       audio.apk.purpose.what: "apk-ndi on host networking, browsing _ndi._tcp, checking the configured NDI Discovery Servers and optionally sweeping subnets, publishing every NDI source it finds and marking one offline on the first pass that misses it."
       audio.apk.purpose.why: "_ndi._tcp is mDNS, link-local multicast that does not cross a Docker bridge, which is why it is on the host. Without it the bench cannot see the NDI video sources on the network."
