@@ -18,7 +18,7 @@ from `apk-plugins:local`. It starts with the other plugins: `DISCOVERY.Engine/Do
 
 ## Not automated
 
-* CI: `.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.5` (standalone CI of the new `Session`/`plugin-volumes.yml` use needs the next SDK tag).
+* CI: `.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.7`, which carries `Session` and `plugin-volumes.yml`.
 * The tools run inside `Plugin-NDI` by `docker exec`; nothing installs them on a node outside it.
 
 ## Delivered from the 2026-10-30 audit
@@ -37,3 +37,4 @@ Verified: `cargo test -p apkaudio-ndi` 47 passed (was 44); all four binaries bui
 ### Final round (2026-10-30)
 
 - **Versioned schema for the vendor tree adopted** (was IMPROVEMENTS #1, waiting on contracts — delivered by contracts 4d8aa6d43) — `TOPIC_ROOT`, `SOURCE_KEYS`, `SERVER_KEYS` are re-exports of `apkaudio_contracts::vendors_ndi`; every topic is built by `vendors_ndi::source_field` / `server_field` / `server_segment`, and offline keeps `vendors_ndi::OFFLINE_KEEPS`. `the_tree_is_the_contracts_vendors_ndi_schema` checks schema version, key sets and a built topic against `contracts/vectors/vendors_ndi.json` (read at run time; skipped with a line in a standalone checkout). `incoming/api` stays the runner's shape (W02's api-shape check, per contracts). `cargo test -p apkaudio-ndi` 48 passed. Standalone build needs the next SDK tag.
+- **SDK tag `sdk-v0.7`** (37457f6 → 783f24e) — `SRC/Cargo.toml` (runner and contracts) and `.github/workflows/ci.yml` (`plugin-ci.yml@sdk-v0.7`). v0.7 carries the runner's `session`, `unkept` and `docker/plugin-volumes.yml`, so the standalone build the items above waited on now works. Verified 2026-10-31: `git archive HEAD`, extracted alone, `cd SRC && cargo test` 48 passed.
