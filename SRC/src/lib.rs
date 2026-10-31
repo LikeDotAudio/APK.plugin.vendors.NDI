@@ -28,15 +28,37 @@ pub use access::{AccessConfig, Drift, Policy};
 pub use discovery::{DiscoveryServer, NdiSource, Seen, ServerHealth};
 pub use validate::{Class, Finding, Format, PathCheck, Severity, Verdict};
 
-/// Topic-safe name for a source, for the retained tree and for a table row.
+/// The bus token, and the `{protocol}` of every device id and presence
+/// document this crate derives.
+pub const PROTO: &str = "ndi";
+
+/// One source as the contract's [`Sighting`](apkaudio_contracts::device_publish::Sighting).
 ///
-/// NDI source names are free text and routinely carry the MQTT separator:
-/// `STUDIO-PC (Cam 1 // ISO)` is a legal source name. The one sanitiser for the
-/// whole namespace lives in the contracts crate; this is where this crate
-/// reaches for it, so it cannot drift into a private opinion about what a topic
-/// level may contain.
-pub fn source_segment(source: &NdiSource) -> String {
-    apkaudio_contracts::topics::sanitize_segment(&source.full_name)
+/// IDENTITY IS THE NDI NAME (RP-12, LOOSE-sdk-plugin-ndi). NDI has no serial;
+/// its protocol-native address is the source name — `MACHINE (Stream)`, unique
+/// on a network by NDI's own rule, and what a receiver connects BY. So the
+/// name is the sighting's address and D2 derives `ndi:{name}` from it, never
+/// the IP the source happens to answer on today. A source found only by a
+/// unicast sweep has no name yet, so its "name" is `host:port`
+/// ([`NdiSource::from_endpoint`]) until mDNS supplies the real one.
+pub fn source_sighting(source: &NdiSource) -> apkaudio_contracts::device_publish::Sighting {
+    apkaudio_contracts::device_publish::Sighting::new(PROTO, &source.full_name)
+        .class("Video Source")
+        .notes(&format!(
+            "{} @ {}:{}, seen by {}",
+            if source.stream.is_empty() { &source.machine } else { &source.stream },
+            source.host,
+            source.port,
+            source.seen_by.label()
+        ))
+}
+
+/// The D2 device id of a source — the key of its retained tree, of its
+/// presence document and of its departure. NDI names are free text and carry
+/// the MQTT separator (`STUDIO-PC (Cam 1 // ISO)`); D2's key charset
+/// (`[A-Za-z0-9._:-]`) is one address-class topic level by construction.
+pub fn source_id(source: &NdiSource) -> String {
+    source_sighting(source).device_id()
 }
 
 /// Seconds since the epoch, for the `last_seen` a retained record carries.

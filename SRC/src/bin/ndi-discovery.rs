@@ -239,7 +239,6 @@ fn print_findings(
 
 fn publish(config: &Config, sources: &[NdiSource], health: &[ServerHealth]) {
     let (client, mut connection) = mqtt::connect("apkaudio-ndi", &config.mqtt_host, config.mqtt_port);
-    mqtt::publish_agent_online(&client);
     for source in sources {
         mqtt::publish_source(&client, source);
     }

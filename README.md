@@ -37,17 +37,26 @@ shipping subtree would be a second writer.
 
 | Topic | Retained |
 |---|---|
-| `Source/{name}/{key}` — the ten `SOURCE_KEYS`: `online`, `full_name`, `machine`, `stream`, `host`, `addresses`, `port`, `groups`, `seen_by`, `last_seen` | yes; an absent optional field is an **empty** retained payload, so an old value cannot linger. A source that goes is marked `online = false`, keeping its identity keys |
+| `Source/{id}/{key}` — the ten `SOURCE_KEYS`: `online`, `full_name`, `machine`, `stream`, `host`, `addresses`, `port`, `groups`, `seen_by`, `last_seen` | yes; an absent optional field is an **empty** retained payload, so an old value cannot linger. A source that goes is marked `online = false`, keeping its identity keys |
 | `DiscoveryServer/{host}/{reachable,host,port,rtt_ms,last_seen}` | yes |
-| `_agent/online` | the session's state |
 
-`{name}` passes through `sanitize_segment` — NDI names routinely carry `/`.
+`{id}` is the source's D2 device id, `ndi:{name}` by
+`apkaudio_contracts::identity` (`source_id`, `src/lib.rs`): NDI has no serial,
+and its name is the protocol's own address, so a source that moves IP keeps
+its id. D2's key charset turns the `/` NDI names routinely carry into `-`.
+
+`apk-ndi` also states itself as the contract's `AgentReport` (`listening` /
+`partial` / `unavailable`, token `ndi`) on every connect and after every pass,
+with the runner's will (`unavailable`) behind it — there is no `_agent/online`
+leaf any more — and reports every source through the runner's presence
+(`presence_protocols = ndi`), so each one is also
+`APK.audio/Discovery/ndi/{id}`.
 
 ## Build, test
 
 ```sh
 cd PODS/POD.THICK/DISCOVERY.Engine/SRC        # the workspace it is a member of
-cargo test -p apkaudio-ndi                    # 42 passed, 2026-10-30
+cargo test -p apkaudio-ndi                    # 44 passed, 2026-10-30
 cargo build -p apkaudio-ndi --bins
 ```
 

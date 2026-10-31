@@ -40,16 +40,16 @@ pub fn self_test(depth: Depth) -> Report {
     report.record(Check::from_result(
         "a_slashed_source_name_is_one_topic_level",
         Depth::Own,
-        "an NDI name carrying '/' sanitises to one segment",
+        "an NDI name carrying '/' keys as one address-class level (its D2 id)",
         {
             let source = crate::NdiSource::from_endpoint("10.0.0.5", 5961);
             let mut named = source.clone();
             named.full_name = "STUDIO (Cam 1 // ISO)".into();
-            let segment = crate::source_segment(&named);
-            if apkaudio_contracts::topics::is_segment(&segment) {
+            let id = crate::source_id(&named);
+            if apkaudio_contracts::topics::is_address(&id) {
                 Ok(())
             } else {
-                Err(format!("{segment:?} is not one legal segment"))
+                Err(format!("{id:?} is not one legal address level"))
             }
         },
     ));

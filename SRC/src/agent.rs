@@ -3,20 +3,32 @@
 //! The standing NDI watch — what `ndi-discovery --publish` does once, done
 //! every `interval_s` for as long as the container lives (PLAN-3405.01).
 //!
-//! Owns: one broker session with the `_agent/online` last will, the set of
-//! sources seen on the previous pass, and the decision that a source which
-//! stopped answering is marked offline. Must not: write anything outside
-//! [`crate::mqtt::TOPIC_ROOT`] — the runner owns this module's config, status
-//! and `incoming/api` under `System/Protocols/ndi`.
+//! Owns: one broker session for the vendor tree (no will of its own — the
+//! runner's `incoming/state = unavailable` is the will), the set of sources
+//! seen on the previous pass, and the decision that a source which stopped
+//! answering is marked offline. Writes: the vendor tree under
+//! [`crate::mqtt::TOPIC_ROOT`], this agent's account of itself as
+//! `AgentReport` (`listening` / `partial` / `unavailable`, token `ndi`) on
+//! every CONNACK and after every pass, and each source's presence through the
+//! runner (`presence::seen` / `gone`, `presence_protocols = ndi`), so the
+//! sources land at `APK.audio/Discovery/ndi/{id}` like every other hunter's.
+//! The runner owns this module's config, status and `incoming/api`.
 //!
 //! ONE PASS: browse mDNS for `window_s`, sweep each `sweep` subnet, merge,
-//! publish every source retained, mark every source from the last pass that is
-//! not in this one offline, probe and publish every Discovery Server, tick the
-//! runner. The pass is the unit of liveness: a pass that never finishes is a
+//! publish every source retained and say it seen, mark every source from the
+//! last pass that is not in this one offline and gone, probe and publish
+//! every Discovery Server, state the agent, tick the runner.
+//!
+//! The session is drained by `broker_backoff::drain`, so a refused or absent
+//! broker is paced and said once rather than retried on a fixed 2 s sleep. The pass is the unit of liveness: a pass that never finishes is a
 //! missed tick, and the runner's watchdog exits the process for it.
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use apkaudio_contracts::agent_state::AgentReport;
+use apkaudio_contracts::topics::TopicError;
 
 use serde_json::Value;
 
@@ -112,62 +124,127 @@ pub fn run_discovery_agent(mqtt_host: &str, mqtt_port: u16) {
     };
     let (client, mut connection) = mqtt::connect("apk-ndi", mqtt_host, mqtt_port);
 
-    // rumqttc writes on this iterator, so it runs on its own thread for the life
-    // of the process. On every (re)connect the agent says it is online again:
-    // the broker published the will's `false` when the last session dropped.
-    // try_publish, because this thread is the one that drains the request
-    // queue — a blocking publish here could wait on itself.
-    let online = client.clone();
+    // This agent's account of itself, kept in hand: restated on every CONNACK
+    // (a broker restart forgets nothing retained, but a fresh broker does) and
+    // replaced after every pass. Until the first pass ends it says what it is
+    // about to do.
+    let state: Arc<Mutex<Vec<(String, Vec<u8>, bool)>>> = Arc::new(Mutex::new(publications_of(
+        AgentReport::listening(crate::PROTO, "starting the first pass"),
+    )));
+
+    // rumqttc writes on this iterator, so it runs on its own thread for the
+    // life of the process, paced by the contract's backoff. try_publish,
+    // because this thread is the one that drains the request queue — a
+    // blocking publish here could wait on itself.
+    let restater = client.clone();
+    let connack_state = Arc::clone(&state);
     std::thread::spawn(move || {
-        for event in connection.iter() {
-            match event {
-                Ok(rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) => {
-                    let _ = online.try_publish(mqtt::AGENT_ONLINE_TOPIC, rumqttc::QoS::AtLeastOnce, true, b"true".to_vec());
+        apkaudio_contracts::broker_backoff::drain(
+            crate::PROTO,
+            connection.iter(),
+            |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
+            |event| {
+                if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = event {
+                    let entries = connack_state.lock().map(|g| g.clone()).unwrap_or_default();
+                    for (topic, payload, retain) in entries {
+                        let _ = restater.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, payload);
+                    }
                 }
-                Ok(_) => {}
-                Err(e) => {
-                    eprintln!("⚠️ [{MODULE}] broker: {e}");
-                    std::thread::sleep(Duration::from_secs(2));
-                }
-            }
-        }
+            },
+        );
     });
 
     let mut previous: BTreeSet<String> = BTreeSet::new();
     loop {
         apk_plugin_runner::tick();
-        previous = one_pass(&client, &settings, &previous);
+        let (seen, report) = one_pass(&client, &settings, &previous);
+        previous = seen;
+        let entries = publications_of(report);
+        for (topic, payload, retain) in &entries {
+            let _ = client.publish(topic.clone(), rumqttc::QoS::AtLeastOnce, *retain, payload.clone());
+        }
+        if let Ok(mut held) = state.lock() {
+            *held = entries;
+        }
         apk_plugin_runner::tick();
         std::thread::sleep(settings.interval);
     }
 }
 
+/// An account's publications, or none (with a line) when the token is refused
+/// — `ndi` is a literal segment, so that is unreachable in practice.
+fn publications_of(account: Result<AgentReport, TopicError>) -> Vec<(String, Vec<u8>, bool)> {
+    match account.and_then(|a| a.publications()) {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("⚠️ [{MODULE}] agent state not stated: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// What a pass amounts to, in `AGENT_STATES` words: `unavailable` when it
+/// could look nowhere (mDNS refused and no sweep ran clean), `partial` when one
+/// of its looks failed, `listening` when every one it was asked to make worked.
+fn pass_report(sources: usize, mdns_error: Option<&str>, sweeps_ok: usize, sweep_errors: &[String]) -> Result<AgentReport, TopicError> {
+    let mut failed: Vec<String> = Vec::new();
+    if let Some(e) = mdns_error {
+        failed.push(format!("mDNS: {e}"));
+    }
+    failed.extend(sweep_errors.iter().map(|e| format!("sweep: {e}")));
+    let looked = if mdns_error.is_none() { 1 } else { 0 } + sweeps_ok;
+    if looked == 0 {
+        return AgentReport::unavailable(crate::PROTO, &failed.join("; "));
+    }
+    let detail = format!("{sources} source(s) via mDNS _ndi._tcp{}", if sweeps_ok > 0 { format!(" + {sweeps_ok} sweep(s)") } else { String::new() });
+    if failed.is_empty() {
+        AgentReport::listening(crate::PROTO, &detail)
+    } else {
+        AgentReport::partial(crate::PROTO, &format!("{detail}; {}", failed.join("; ")))
+    }
+}
+
 /// Browse, sweep, publish, mark the departed offline, probe the servers.
-/// Returns the source segments seen this pass.
-fn one_pass(client: &rumqttc::Client, settings: &Settings, previous: &BTreeSet<String>) -> BTreeSet<String> {
-    let mdns = discovery::browse_mdns(settings.window).unwrap_or_else(|e| {
-        eprintln!("⚠️ [{MODULE}] {e}");
-        Vec::new()
-    });
+/// Returns the source ids seen this pass and the pass's account of itself.
+fn one_pass(client: &rumqttc::Client, settings: &Settings, previous: &BTreeSet<String>) -> (BTreeSet<String>, Result<AgentReport, TopicError>) {
+    let (mdns, mdns_error) = match discovery::browse_mdns(settings.window) {
+        Ok(found) => (found, None),
+        Err(e) => {
+            eprintln!("⚠️ [{MODULE}] {e}");
+            (Vec::new(), Some(e.to_string()))
+        }
+    };
     let mut swept = Vec::new();
+    let (mut sweeps_ok, mut sweep_errors) = (0usize, Vec::new());
     for cidr in &settings.sweeps {
         match discovery::sweep(cidr, &SWEEP_PORTS, settings.timeout, settings.workers) {
-            Ok(found) => swept.extend(found),
-            Err(e) => eprintln!("⚠️ [{MODULE}] sweep: {e}"),
+            Ok(found) => {
+                sweeps_ok += 1;
+                swept.extend(found);
+            }
+            Err(e) => {
+                eprintln!("⚠️ [{MODULE}] sweep: {e}");
+                sweep_errors.push(e.to_string());
+            }
         }
     }
     let sources = discovery::merge(mdns, swept);
-    let seen: BTreeSet<String> = sources.iter().map(crate::source_segment).collect();
+    let seen: BTreeSet<String> = sources.iter().map(crate::source_id).collect();
     for source in &sources {
         mqtt::publish_source(client, source);
+        // Presence by the contract: the runner's tracker publishes
+        // `APK.audio/Discovery/ndi/{id}` (RP-11).
+        apk_plugin_runner::presence::seen(&crate::source_sighting(source), None);
     }
     for gone in departed(previous, &seen) {
         mqtt::publish_offline(client, &gone);
+        apk_plugin_runner::presence::gone(&gone);
     }
     for server in settings.servers_now() {
         mqtt::publish_server(client, &server.probe(settings.timeout));
     }
-    seen
+    let report = pass_report(sources.len(), mdns_error.as_deref(), sweeps_ok, &sweep_errors);
+    (seen, report)
 }
 
 /// The sources the last pass saw and this one did not.
@@ -200,6 +277,26 @@ mod tests {
         .unwrap();
         assert_eq!(s.servers, vec![DiscoveryServer::parse("a"), DiscoveryServer::parse("b:6000")]);
         assert_eq!(s.sweeps.len(), 1);
+    }
+
+    #[test]
+    fn a_pass_is_stated_in_agent_state_words() {
+        use apkaudio_contracts::agent_state::AgentState;
+        assert_eq!(pass_report(2, None, 0, &[]).unwrap().state(), AgentState::Listening);
+        assert_eq!(pass_report(0, Some("no multicast"), 1, &[]).unwrap().state(), AgentState::Partial);
+        assert_eq!(pass_report(1, None, 0, &["too wide".into()]).unwrap().state(), AgentState::Partial);
+        assert_eq!(pass_report(0, Some("no multicast"), 0, &[]).unwrap().state(), AgentState::Unavailable);
+        assert_eq!(pass_report(0, Some("no multicast"), 0, &["refused".into()]).unwrap().state(), AgentState::Unavailable);
+    }
+
+    #[test]
+    fn presence_is_declared_for_the_runner() {
+        let config = apk_plugin_runner::ini_to_json(CONFIG_INI);
+        let ndi = &config["ndi"];
+        assert_eq!(ndi["presence_protocols"].as_str().map(str::trim), Some("ndi"));
+        let after: u64 = ndi["presence_inactive_after_s"].as_str().unwrap().trim().parse().unwrap();
+        let s = Settings::from_ini(CONFIG_INI).unwrap();
+        assert!(Duration::from_secs(after) > s.interval * 2, "a source must survive a missed pass");
     }
 
     #[test]
