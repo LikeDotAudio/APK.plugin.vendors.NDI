@@ -33,3 +33,7 @@ Part of the shared plugin image (`apk-plugins:local`, container `Plugin-NDI`).
 - **Addresses published without a local-broker check** — Kept by design: the broker choice is the runner's/LIB.MQTT's single rule (PRINCIPLES.md).
 
 Verified: `cargo test -p apkaudio-ndi` 47 passed (was 44); all four binaries build without warnings.
+
+### Final round (2026-10-30)
+
+- **Versioned schema for the vendor tree adopted** (was IMPROVEMENTS #1, waiting on contracts — delivered by contracts 4d8aa6d43) — `TOPIC_ROOT`, `SOURCE_KEYS`, `SERVER_KEYS` are re-exports of `apkaudio_contracts::vendors_ndi`; every topic is built by `vendors_ndi::source_field` / `server_field` / `server_segment`, and offline keeps `vendors_ndi::OFFLINE_KEEPS`. `the_tree_is_the_contracts_vendors_ndi_schema` checks schema version, key sets and a built topic against `contracts/vectors/vendors_ndi.json` (read at run time; skipped with a line in a standalone checkout). `incoming/api` stays the runner's shape (W02's api-shape check, per contracts). `cargo test -p apkaudio-ndi` 48 passed. Standalone build needs the next SDK tag.

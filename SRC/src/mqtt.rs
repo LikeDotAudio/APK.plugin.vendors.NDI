@@ -16,8 +16,11 @@ use rumqttc::{Client, Event, Packet, QoS};
 
 use crate::discovery::{NdiSource, ServerHealth};
 
-/// Root of this crate's retained tree.
-pub const TOPIC_ROOT: &str = "APK.audio/System/Vendors/NDI";
+/// Root of this crate's retained tree — the contract's
+/// (`apkaudio_contracts::vendors_ndi`, schema version
+/// [`vendors_ndi::SCHEMA_VERSION`], vectors `contracts/vectors/vendors_ndi.json`).
+pub use apkaudio_contracts::vendors_ndi::TOPIC_ROOT;
+use apkaudio_contracts::vendors_ndi;
 
 // `AGENT_ONLINE_TOPIC` (`…/NDI/_agent/online`, true/false, with its own Last
 // Will) WAS HERE. The agent's liveness is the contract's now (RP-10,
@@ -30,21 +33,10 @@ pub const TOPIC_ROOT: &str = "APK.audio/System/Vendors/NDI";
 /// Named here as well as written in [`publish_source`] so [`clear_source`] can
 /// delete exactly the set that was published. A source that goes away must
 /// leave nothing behind, and a hand-maintained second list drifts.
-pub const SOURCE_KEYS: [&str; 10] = [
-    "online",
-    "full_name",
-    "machine",
-    "stream",
-    "host",
-    "addresses",
-    "port",
-    "groups",
-    "seen_by",
-    "last_seen",
-];
+pub use apkaudio_contracts::vendors_ndi::SOURCE_KEYS;
 
 /// Every field published per configured discovery server.
-pub const SERVER_KEYS: [&str; 5] = ["reachable", "host", "port", "rtt_ms", "last_seen"];
+pub use apkaudio_contracts::vendors_ndi::SERVER_KEYS;
 
 /// Where this crate's retained statements go. Everything that publishes takes
 /// a `&impl Sink`, so `rumqttc` stays inside this module (the adapter) and a
@@ -118,10 +110,18 @@ impl Bus {
     }
 }
 
+/// Say `payload` at the contract's `Source/{id}/{key}` — or, for an id the
+/// contract refuses (it cannot: `source_id` is a D2 address), say why once.
+fn put_source(client: &impl Sink, id: &str, key: &str, payload: Vec<u8>) {
+    match vendors_ndi::source_field(id, key) {
+        Ok(topic) => client.put(topic, payload, true),
+        Err(e) => eprintln!("⚠️  [NDI] source {id:?}: no topic for {key} — {e}"),
+    }
+}
+
 /// Publish one source, retained, keyed by its D2 device id ([`crate::source_id`]).
 pub fn publish_source(client: &impl Sink, source: &NdiSource) {
     let id = crate::source_id(source);
-    let base = format!("{TOPIC_ROOT}/Source/{id}");
     let values: [String; 10] = [
         "true".to_string(),
         source.full_name.clone(),
@@ -135,43 +135,37 @@ pub fn publish_source(client: &impl Sink, source: &NdiSource) {
         crate::now_unix().to_string(),
     ];
     for (key, value) in SOURCE_KEYS.iter().zip(values) {
-        client.put(format!("{base}/{key}"), value.into_bytes(), true);
+        put_source(client, &id, key, value.into_bytes());
     }
 }
 
 /// Mark a source offline without erasing what is known about it.
 ///
-/// Identity survives so the source stays visible as a thing that exists and is
-/// not answering. `seen_by` does NOT survive: a retained "mDNS" on a sender
-/// that stopped announcing is the exact claim that sends somebody looking at
-/// the wrong subnet.
+/// Identity survives (the contract's [`vendors_ndi::OFFLINE_KEEPS`]) so the
+/// source stays visible as a thing that exists and is not answering.
+/// `seen_by` does NOT survive: a retained "mDNS" on a sender that stopped
+/// announcing is the exact claim that sends somebody looking at the wrong
+/// subnet.
 pub fn publish_offline(client: &impl Sink, id: &str) {
-    let base = format!("{TOPIC_ROOT}/Source/{id}");
-    const KEEP: [&str; 6] = ["full_name", "machine", "stream", "host", "port", "last_seen"];
-    client.put(format!("{base}/online"), b"false".to_vec(), true);
+    put_source(client, id, "online", b"false".to_vec());
     for key in SOURCE_KEYS {
-        if key == "online" || KEEP.contains(&key) {
+        if key == "online" || vendors_ndi::OFFLINE_KEEPS.contains(&key) {
             continue;
         }
-        client.put(format!("{base}/{key}"), Vec::new(), true);
+        put_source(client, id, key, Vec::new());
     }
 }
 
 /// Delete a source from the retained tree entirely.
 pub fn clear_source(client: &impl Sink, id: &str) {
-    let base = format!("{TOPIC_ROOT}/Source/{id}");
     for key in SOURCE_KEYS {
-        client.put(format!("{base}/{key}"), Vec::new(), true);
+        put_source(client, id, key, Vec::new());
     }
 }
 
 /// Publish one discovery server's health, retained.
 pub fn publish_server(client: &impl Sink, health: &ServerHealth) {
-    let segment = apkaudio_contracts::topics::sanitize_segment(&format!(
-        "{}_{}",
-        health.server.host, health.server.port
-    ));
-    let base = format!("{TOPIC_ROOT}/DiscoveryServer/{segment}");
+    let segment = vendors_ndi::server_segment(&health.server.host, health.server.port);
     let values: [String; 5] = [
         health.reachable.to_string(),
         health.server.host.clone(),
@@ -180,7 +174,10 @@ pub fn publish_server(client: &impl Sink, health: &ServerHealth) {
         crate::now_unix().to_string(),
     ];
     for (key, value) in SERVER_KEYS.iter().zip(values) {
-        client.put(format!("{base}/{key}"), value.into_bytes(), true);
+        match vendors_ndi::server_field(&segment, key) {
+            Ok(topic) => client.put(topic, value.into_bytes(), true),
+            Err(e) => eprintln!("⚠️  [NDI] server {segment:?}: no topic for {key} — {e}"),
+        }
     }
 }
 
@@ -230,12 +227,12 @@ mod tests {
     /// Everything published must be deletable, or a source that leaves stays.
     #[test]
     fn offline_keeps_identity_and_clears_every_other_key() {
-        const KEEP: [&str; 6] = ["full_name", "machine", "stream", "host", "port", "last_seen"];
-        for key in KEEP {
+        let keep = vendors_ndi::OFFLINE_KEEPS;
+        for key in keep {
             assert!(SOURCE_KEYS.contains(&key), "{key} is kept but never published");
         }
         assert!(SOURCE_KEYS.contains(&"seen_by"));
-        assert!(!KEEP.contains(&"seen_by"), "a stale seen_by sends people to the wrong subnet");
+        assert!(!keep.contains(&"seen_by"), "a stale seen_by sends people to the wrong subnet");
     }
 
     /// What a publish function actually puts on the bus.
@@ -306,5 +303,28 @@ mod tests {
         assert!(said.iter().all(|(t, _, r)| *r && t.starts_with(&format!("{TOPIC_ROOT}/DiscoveryServer/"))));
         // An unmeasured RTT is an empty retained value, not a stale number.
         assert!(said[3].1.is_empty());
+    }
+
+    /// THE CONTRACT'S TREE (contracts 4d8aa6d43): this crate's keys are the
+    /// schema's, and the published topics match the vector file exactly.
+    #[test]
+    fn the_tree_is_the_contracts_vendors_ndi_schema() {
+        // The vector file is the monorepo's (`contracts/vectors/`); read at run
+        // time so a standalone checkout still builds, and said when absent.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../contracts/vectors/vendors_ndi.json");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            eprintln!("SKIPPED: no contracts/vectors/vendors_ndi.json beside this checkout");
+            return;
+        };
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let list = |k: &str| v[k].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(v["schemaVersion"], vendors_ndi::SCHEMA_VERSION);
+        assert_eq!(list("sourceKeys"), SOURCE_KEYS);
+        assert_eq!(list("serverKeys"), SERVER_KEYS);
+        assert_eq!(list("offlineKeeps"), vendors_ndi::OFFLINE_KEEPS);
+        let bus = Recorder::default();
+        let health = ServerHealth { server: crate::discovery::DiscoveryServer::parse("10.0.0.2:5959"), reachable: true, rtt_ms: Some(1.0), error: None };
+        publish_server(&bus, &health);
+        assert_eq!(bus.0.borrow()[0].0, "APK.audio/System/Vendors/NDI/DiscoveryServer/10_0_0_2_5959/reachable");
     }
 }
