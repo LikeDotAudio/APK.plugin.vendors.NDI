@@ -11,8 +11,8 @@
 //! absent, because retained state is the database: skip a key once and the old
 //! value stays on the bus forever, attached to a source that is not there.
 
-use rumqttc::{Client, MqttOptions, QoS};
-use std::time::Duration;
+use apk_plugin_runner::session::Session;
+use rumqttc::{Client, Event, Packet, QoS};
 
 use crate::discovery::{NdiSource, ServerHealth};
 
@@ -46,23 +46,80 @@ pub const SOURCE_KEYS: [&str; 10] = [
 /// Every field published per configured discovery server.
 pub const SERVER_KEYS: [&str; 5] = ["reachable", "host", "port", "rtt_ms", "last_seen"];
 
-/// Open this crate's session for the vendor tree. NO LAST WILL: under the
-/// runner the will is the runner's (`incoming/state = unavailable`), and a
-/// second one here would be a second, non-contract liveness word.
-pub fn connect(client_id: &str, host: &str, port: u16) -> (Client, rumqttc::Connection) {
-    // Pid in the client id for the same reason the Cast agent does it: this may
-    // run more than once at a time, and a shared client id has them evicting
-    // each other mid-publish.
-    let mut options = MqttOptions::new(format!("{client_id}-{}", std::process::id()), host, port);
-    options.set_keep_alive(Duration::from_secs(30));
-    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
-        options.set_credentials(username, password);
+/// Where this crate's retained statements go. Everything that publishes takes
+/// a `&impl Sink`, so `rumqttc` stays inside this module (the adapter) and a
+/// test can record exactly what is published.
+pub trait Sink {
+    /// Publish `payload` at `topic`, QoS 1, retained when `retain`.
+    fn put(&self, topic: String, payload: Vec<u8>, retain: bool);
+}
+
+/// An agent's statements: `(topic, payload, retain)`, as `AgentReport` gives them.
+pub type Statements = Vec<(String, Vec<u8>, bool)>;
+
+/// This crate's broker session — the runner's [`Session`] (client id unique
+/// per node and process, credentials, keep-alive, backoff-paced drain), never
+/// a hand-built `MqttOptions`. NO LAST WILL: under the runner the will is the
+/// runner's (`incoming/state = unavailable`), and a second one here would be a
+/// second, non-contract liveness word.
+#[derive(Clone)]
+pub struct Bus {
+    client: Client,
+}
+
+impl Sink for Bus {
+    fn put(&self, topic: String, payload: Vec<u8>, retain: bool) {
+        let _ = self.client.publish(topic, QoS::AtLeastOnce, retain, payload);
     }
-    Client::new(options, 64)
+}
+
+impl Bus {
+    /// The standing agent's session. On every CONNACK `held()` is said again
+    /// (a fresh broker has forgotten the retained account), from the drain
+    /// thread and so with `try_publish` — that thread is the one emptying the
+    /// queue, and a waiting publish there could wait on itself.
+    pub fn agent(host: &str, port: u16, held: impl Fn() -> Statements + Send + 'static) -> Bus {
+        let slot: std::sync::Arc<std::sync::OnceLock<Client>> = Default::default();
+        let on_connack = slot.clone();
+        let client = Session::new(crate::PROTO, "discovery").to(host, port).spawn_drained_with(move |event| {
+            if let Event::Incoming(Packet::ConnAck(_)) = event
+                && let Some(client) = on_connack.get()
+            {
+                for (topic, payload, retain) in held() {
+                    let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, payload);
+                }
+            }
+        });
+        let _ = slot.set(client.clone());
+        Bus { client }
+    }
+
+    /// A one-shot session (`ndi-discovery --publish`): `publish` on it, then
+    /// disconnect and drive the connection until it drains — rumqttc does the
+    /// writing on that iterator, so returning without it publishes nothing.
+    pub fn once(host: &str, port: u16, publish: impl FnOnce(&Bus)) {
+        let (client, mut connection) = Session::new(crate::PROTO, "cli").to(host, port).connect();
+        let bus = Bus { client };
+        publish(&bus);
+        let _ = bus.client.disconnect();
+        for event in connection.iter() {
+            if event.is_err() {
+                break;
+            }
+        }
+    }
+
+    /// Say this agent's account (`AgentReport` publications) with each entry's
+    /// own retain flag.
+    pub fn state(&self, entries: &[(String, Vec<u8>, bool)]) {
+        for (topic, payload, retain) in entries {
+            self.put(topic.clone(), payload.clone(), *retain);
+        }
+    }
 }
 
 /// Publish one source, retained, keyed by its D2 device id ([`crate::source_id`]).
-pub fn publish_source(client: &Client, source: &NdiSource) {
+pub fn publish_source(client: &impl Sink, source: &NdiSource) {
     let id = crate::source_id(source);
     let base = format!("{TOPIC_ROOT}/Source/{id}");
     let values: [String; 10] = [
@@ -78,12 +135,7 @@ pub fn publish_source(client: &Client, source: &NdiSource) {
         crate::now_unix().to_string(),
     ];
     for (key, value) in SOURCE_KEYS.iter().zip(values) {
-        let _ = client.publish(
-            format!("{base}/{key}"),
-            QoS::AtLeastOnce,
-            true,
-            value.into_bytes(),
-        );
+        client.put(format!("{base}/{key}"), value.into_bytes(), true);
     }
 }
 
@@ -93,28 +145,28 @@ pub fn publish_source(client: &Client, source: &NdiSource) {
 /// not answering. `seen_by` does NOT survive: a retained "mDNS" on a sender
 /// that stopped announcing is the exact claim that sends somebody looking at
 /// the wrong subnet.
-pub fn publish_offline(client: &Client, id: &str) {
+pub fn publish_offline(client: &impl Sink, id: &str) {
     let base = format!("{TOPIC_ROOT}/Source/{id}");
     const KEEP: [&str; 6] = ["full_name", "machine", "stream", "host", "port", "last_seen"];
-    let _ = client.publish(format!("{base}/online"), QoS::AtLeastOnce, true, b"false".to_vec());
+    client.put(format!("{base}/online"), b"false".to_vec(), true);
     for key in SOURCE_KEYS {
         if key == "online" || KEEP.contains(&key) {
             continue;
         }
-        let _ = client.publish(format!("{base}/{key}"), QoS::AtLeastOnce, true, Vec::new());
+        client.put(format!("{base}/{key}"), Vec::new(), true);
     }
 }
 
 /// Delete a source from the retained tree entirely.
-pub fn clear_source(client: &Client, id: &str) {
+pub fn clear_source(client: &impl Sink, id: &str) {
     let base = format!("{TOPIC_ROOT}/Source/{id}");
     for key in SOURCE_KEYS {
-        let _ = client.publish(format!("{base}/{key}"), QoS::AtLeastOnce, true, Vec::new());
+        client.put(format!("{base}/{key}"), Vec::new(), true);
     }
 }
 
 /// Publish one discovery server's health, retained.
-pub fn publish_server(client: &Client, health: &ServerHealth) {
+pub fn publish_server(client: &impl Sink, health: &ServerHealth) {
     let segment = apkaudio_contracts::topics::sanitize_segment(&format!(
         "{}_{}",
         health.server.host, health.server.port
@@ -128,12 +180,7 @@ pub fn publish_server(client: &Client, health: &ServerHealth) {
         crate::now_unix().to_string(),
     ];
     for (key, value) in SERVER_KEYS.iter().zip(values) {
-        let _ = client.publish(
-            format!("{base}/{key}"),
-            QoS::AtLeastOnce,
-            true,
-            value.into_bytes(),
-        );
+        client.put(format!("{base}/{key}"), value.into_bytes(), true);
     }
 }
 
@@ -191,4 +238,73 @@ mod tests {
         assert!(!KEEP.contains(&"seen_by"), "a stale seen_by sends people to the wrong subnet");
     }
 
+    /// What a publish function actually puts on the bus.
+    #[derive(Default)]
+    struct Recorder(std::cell::RefCell<Vec<(String, Vec<u8>, bool)>>);
+    impl Sink for Recorder {
+        fn put(&self, topic: String, payload: Vec<u8>, retain: bool) {
+            self.0.borrow_mut().push((topic, payload, retain));
+        }
+    }
+
+    /// THE PUBLISHED SOURCE (audit 2026-10-30): exactly the SOURCE_KEYS leaves
+    /// under `Vendors/NDI/Source/{id}/`, all retained, with these values.
+    #[test]
+    fn a_source_publishes_exactly_its_keys_retained() {
+        let bus = Recorder::default();
+        let s = source("STUDIO (Cam 1)");
+        publish_source(&bus, &s);
+        let base = format!("{TOPIC_ROOT}/Source/{}", crate::source_id(&s));
+        let said = bus.0.borrow();
+        let topics: Vec<String> = said.iter().map(|(t, _, _)| t.clone()).collect();
+        assert_eq!(topics, SOURCE_KEYS.iter().map(|k| format!("{base}/{k}")).collect::<Vec<_>>());
+        assert!(said.iter().all(|(_, _, retain)| *retain), "the vendor tree is retained state");
+        let value = |k: &str| {
+            let (_, v, _) = said.iter().find(|(t, _, _)| t.ends_with(&format!("/{k}"))).unwrap();
+            String::from_utf8(v.clone()).unwrap()
+        };
+        assert_eq!(value("online"), "true");
+        assert_eq!(value("full_name"), "STUDIO (Cam 1)");
+        assert_eq!(value("addresses"), "10.0.0.5");
+        assert_eq!(value("port"), "5961");
+        assert_eq!(value("groups"), "Cameras");
+        assert_eq!(value("seen_by"), s.seen_by.label());
+    }
+
+    /// Offline says `online = false` and empties every non-identity key; a
+    /// clear empties all of them — the same topic set the source published.
+    #[test]
+    fn offline_and_clear_touch_only_the_published_set() {
+        let bus = Recorder::default();
+        publish_offline(&bus, "ndi:x");
+        let said = bus.0.borrow().clone();
+        let base = format!("{TOPIC_ROOT}/Source/ndi:x");
+        assert_eq!(said[0], (format!("{base}/online"), b"false".to_vec(), true));
+        for (topic, payload, retain) in &said[1..] {
+            assert!(payload.is_empty() && *retain, "{topic}");
+        }
+        let emptied: Vec<&str> = said[1..].iter().map(|(t, _, _)| t.rsplit('/').next().unwrap()).collect();
+        assert_eq!(emptied, ["addresses", "groups", "seen_by"]);
+
+        bus.0.borrow_mut().clear();
+        clear_source(&bus, "ndi:x");
+        let cleared: Vec<String> = bus.0.borrow().iter().map(|(t, p, r)| {
+            assert!(p.is_empty() && *r);
+            t.clone()
+        }).collect();
+        assert_eq!(cleared, SOURCE_KEYS.iter().map(|k| format!("{base}/{k}")).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_server_publishes_exactly_its_keys() {
+        let bus = Recorder::default();
+        let health = ServerHealth { server: crate::discovery::DiscoveryServer::parse("10.0.0.2"), reachable: false, rtt_ms: None, error: None };
+        publish_server(&bus, &health);
+        let said = bus.0.borrow();
+        let keys: Vec<&str> = said.iter().map(|(t, _, _)| t.rsplit('/').next().unwrap()).collect();
+        assert_eq!(keys, SERVER_KEYS);
+        assert!(said.iter().all(|(t, _, r)| *r && t.starts_with(&format!("{TOPIC_ROOT}/DiscoveryServer/"))));
+        // An unmeasured RTT is an empty retained value, not a stale number.
+        assert!(said[3].1.is_empty());
+    }
 }

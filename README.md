@@ -56,7 +56,7 @@ leaf any more — and reports every source through the runner's presence
 
 ```sh
 cd PODS/POD.THICK/DISCOVERY.Engine/SRC        # the workspace it is a member of
-cargo test -p apkaudio-ndi                    # 44 passed, 2026-10-30
+cargo test -p apkaudio-ndi                    # 47 passed, 2026-10-30
 cargo build -p apkaudio-ndi --bins
 ```
 

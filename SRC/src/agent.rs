@@ -19,8 +19,9 @@
 //! last pass that is not in this one offline and gone, probe and publish
 //! every Discovery Server, state the agent, tick the runner.
 //!
-//! The session is drained by `broker_backoff::drain`, so a refused or absent
-//! broker is paced and said once rather than retried on a fixed 2 s sleep. The pass is the unit of liveness: a pass that never finishes is a
+//! The session is the runner's `Session` (through `mqtt::Bus`), drained and
+//! paced by `broker_backoff`, so a refused or absent broker is paced and said
+//! once rather than retried on a fixed 2 s sleep. The pass is the unit of liveness: a pass that never finishes is a
 //! missed tick, and the runner's watchdog exits the process for it.
 
 use std::collections::BTreeSet;
@@ -122,47 +123,26 @@ pub fn run_discovery_agent(mqtt_host: &str, mqtt_port: u16) {
             return;
         }
     };
-    let (client, mut connection) = mqtt::connect("apk-ndi", mqtt_host, mqtt_port);
-
     // This agent's account of itself, kept in hand: restated on every CONNACK
     // (a broker restart forgets nothing retained, but a fresh broker does) and
     // replaced after every pass. Until the first pass ends it says what it is
     // about to do.
-    let state: Arc<Mutex<Vec<(String, Vec<u8>, bool)>>> = Arc::new(Mutex::new(publications_of(
+    let state: Arc<Mutex<mqtt::Statements>> = Arc::new(Mutex::new(publications_of(
         AgentReport::listening(crate::PROTO, "starting the first pass"),
     )));
 
-    // rumqttc writes on this iterator, so it runs on its own thread for the
-    // life of the process, paced by the contract's backoff. try_publish,
-    // because this thread is the one that drains the request queue — a
-    // blocking publish here could wait on itself.
-    let restater = client.clone();
-    let connack_state = Arc::clone(&state);
-    std::thread::spawn(move || {
-        apkaudio_contracts::broker_backoff::drain(
-            crate::PROTO,
-            connection.iter(),
-            |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
-            |event| {
-                if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = event {
-                    let entries = connack_state.lock().map(|g| g.clone()).unwrap_or_default();
-                    for (topic, payload, retain) in entries {
-                        let _ = restater.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, payload);
-                    }
-                }
-            },
-        );
-    });
+    // The session is the runner's `Session` behind `mqtt::Bus` (audit
+    // 2026-10-30): no hand-built client, and no `rumqttc` type in this file.
+    let held = Arc::clone(&state);
+    let bus = mqtt::Bus::agent(mqtt_host, mqtt_port, move || held.lock().map(|g| g.clone()).unwrap_or_default());
 
     let mut previous: BTreeSet<String> = BTreeSet::new();
     loop {
         apk_plugin_runner::tick();
-        let (seen, report) = one_pass(&client, &settings, &previous);
+        let (seen, report) = one_pass(&bus, &settings, &previous);
         previous = seen;
         let entries = publications_of(report);
-        for (topic, payload, retain) in &entries {
-            let _ = client.publish(topic.clone(), rumqttc::QoS::AtLeastOnce, *retain, payload.clone());
-        }
+        bus.state(&entries);
         if let Ok(mut held) = state.lock() {
             *held = entries;
         }
@@ -173,7 +153,7 @@ pub fn run_discovery_agent(mqtt_host: &str, mqtt_port: u16) {
 
 /// An account's publications, or none (with a line) when the token is refused
 /// — `ndi` is a literal segment, so that is unreachable in practice.
-fn publications_of(account: Result<AgentReport, TopicError>) -> Vec<(String, Vec<u8>, bool)> {
+fn publications_of(account: Result<AgentReport, TopicError>) -> mqtt::Statements {
     match account.and_then(|a| a.publications()) {
         Ok(entries) => entries,
         Err(e) => {
@@ -206,7 +186,7 @@ fn pass_report(sources: usize, mdns_error: Option<&str>, sweeps_ok: usize, sweep
 
 /// Browse, sweep, publish, mark the departed offline, probe the servers.
 /// Returns the source ids seen this pass and the pass's account of itself.
-fn one_pass(client: &rumqttc::Client, settings: &Settings, previous: &BTreeSet<String>) -> (BTreeSet<String>, Result<AgentReport, TopicError>) {
+fn one_pass(client: &impl mqtt::Sink, settings: &Settings, previous: &BTreeSet<String>) -> (BTreeSet<String>, Result<AgentReport, TopicError>) {
     let (mdns, mdns_error) = match discovery::browse_mdns(settings.window) {
         Ok(found) => (found, None),
         Err(e) => {

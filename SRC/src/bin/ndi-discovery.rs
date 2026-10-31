@@ -238,21 +238,14 @@ fn print_findings(
 }
 
 fn publish(config: &Config, sources: &[NdiSource], health: &[ServerHealth]) {
-    let (client, mut connection) = mqtt::connect("apkaudio-ndi", &config.mqtt_host, config.mqtt_port);
-    for source in sources {
-        mqtt::publish_source(&client, source);
-    }
-    for entry in health {
-        mqtt::publish_server(&client, entry);
-    }
-    let _ = client.disconnect();
-    // Drive the event loop until it drains: rumqttc does the writing on this
-    // iterator, so returning from main without it publishes nothing at all.
-    for event in connection.iter() {
-        if event.is_err() {
-            break;
+    mqtt::Bus::once(&config.mqtt_host, config.mqtt_port, |bus| {
+        for source in sources {
+            mqtt::publish_source(bus, source);
         }
-    }
+        for entry in health {
+            mqtt::publish_server(bus, entry);
+        }
+    });
     println!("\npublished {} source(s) under {}", sources.len(), mqtt::TOPIC_ROOT);
 }
 

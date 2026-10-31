@@ -18,5 +18,18 @@ from `apk-plugins:local`. It starts with the other plugins: `DISCOVERY.Engine/Do
 
 ## Not automated
 
-* No CI builds or tests it.
+* CI: `.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.5` (standalone CI of the new `Session`/`plugin-volumes.yml` use needs the next SDK tag).
 * The tools run inside `Plugin-NDI` by `docker exec`; nothing installs them on a node outside it.
+
+## Delivered from the 2026-10-30 audit
+
+Part of the shared plugin image (`apk-plugins:local`, container `Plugin-NDI`).
+
+- **One session, the runner's** — `mqtt::connect` (hand-built `MqttOptions`, credentials, `{id}-{pid}` client id — pid is 1 in every container) and agent.rs's own drain/ConnAck loop are gone: `mqtt::Bus::agent` wraps `Session::new("ndi", "discovery").spawn_drained_with(…)` and restates the held `AgentReport` on every CONNACK; `ndi-discovery --publish` uses `Bus::once` (`Session …connect()`, publish, disconnect, drain). No last will of its own. Standalone build needs the next SDK tag (publishing tags = needs owner).
+- **`rumqttc` kept inside the adapter** — `agent.rs` and the tools name no `rumqttc` type; `publish_source`/`publish_offline`/`clear_source`/`publish_server` and `one_pass` take `&impl mqtt::Sink`.
+- **Published key set tested** (this repo's side) — `a_source_publishes_exactly_its_keys_retained`, `offline_and_clear_touch_only_the_published_set`, `a_server_publishes_exactly_its_keys` record what is actually published. The versioned SDK schema for `Vendors/NDI/*` and `incoming/api` is still open (see IMPROVEMENTS).
+- **CI pinned** — `ci.yml` → `plugin-ci.yml@sdk-v0.5`.
+- **Compose volumes have one owner** — the copied `apk-audio-logs`/`mac-lookup-cache` block is `include: ../../../DISCOVERY.Engine/Docker/plugin-volumes.yml` (`docker compose config` byte-identical before/after). The relative `extends` is Kept by design (house plugin pattern, PRINCIPLES.md).
+- **Addresses published without a local-broker check** — Kept by design: the broker choice is the runner's/LIB.MQTT's single rule (PRINCIPLES.md).
+
+Verified: `cargo test -p apkaudio-ndi` 47 passed (was 44); all four binaries build without warnings.

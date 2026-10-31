@@ -24,3 +24,11 @@ rules live in the root: [Refusal over fabrication](../../../../../../Documentati
   `mqtt.rs:112`) rather than erased. `apk-ndi` does that on the first pass that misses it
   (`departed`, `agent.rs`); a one-shot `ndi-discovery --publish` only knows what one run saw.
 * The sweep's port list is a wire constant (`SWEEP_PORTS`, `discovery.rs:38`), not config.
+* **The compose file reaches into DISCOVERY.Engine by relative path (kept by design).**
+  `extends: ../../../DISCOVERY.Engine/Docker/plugin-base.yml` is the house plugin pattern — one
+  plugin image, one capability floor — and the shared volumes are now one declaration, `include:`d
+  from `plugin-volumes.yml` (audit 2026-10-30), not a copy kept byte-identical by convention.
+* **Addresses are published without this crate checking the broker is local (kept by design).**
+  `Source/{id}/addresses` and `host` go to the broker the runner hands `run_discovery_agent`. Which
+  broker that may be is decided once, in the runner and LIB.MQTT (`MQTT_HOST`, `is_local_host`), not
+  re-decided by each hunter — a second check here would be a second rule to drift.
