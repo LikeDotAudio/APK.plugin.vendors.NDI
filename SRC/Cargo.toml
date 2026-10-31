@@ -25,7 +25,7 @@ description = "NDI Access Manager configuration, Discovery Server management and
 [dependencies]
 # The container entry point in src/bin/apk-ndi.rs, and the ini parser the
 # agent's Settings share with the config the runner publishes.
-apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.4" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
 # Same versions as the other vendor agent, so the two crates share one
 # resolution of the mDNS and MQTT stacks rather than each pinning its own.
 mdns-sd = "0.20"
@@ -38,4 +38,4 @@ serde_json = "1"
 
 # sanitize_segment + broker credentials: the one topic-level sanitiser and the
 # one place broker auth is read, for the whole namespace.
-apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.4" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
