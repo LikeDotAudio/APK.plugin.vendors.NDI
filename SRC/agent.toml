@@ -1,0 +1,34 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into apk-ndi by `manifest = "agent.toml"` in
+# src/bin/apk-ndi.rs (apkaudio_contracts::embedded_manifest!, ROAD-3472). Not
+# read at run time: the image carries the binary, not this file.
+
+[agent]
+name = "ndi"
+kind = "protocol"
+title = "NDI source discovery"
+status = "discovery-only"
+summary = "Every interval_s: browses mDNS _ndi._tcp for window_s, sweeps the configured subnets for NDI ports, probes the configured Discovery Servers, and publishes each source retained. Never receives video."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8202 (host networking, so this
+# is the node's loopback and NODE.BareMetal's supervisor reads it). `running`
+# until the first answer, `serving` after. A packet is one ANSWER, never an
+# attempt (src/discovery.rs): an mDNS ServiceResolved for _ndi._tcp
+# (browse_mdns), a sweep connect that a host accepted (sweep_unchecked), or a
+# Discovery Server that accepted the probe's connect (DiscoveryServer::probe).
+# A pass that finds nothing counts nothing. APK_TELEMETRY_PORT moves it; 0
+# turns it off.
+port = 8202
+
+[config]
+# Every key of config.ini's [ndi] that code reads: `raise` and presence_* by
+# apk-plugin-runner (module_raise, presence::settings_from_config), the other
+# six by Settings::from_ini (src/agent.rs KEYS).
+reads = [
+    "raise",
+    "interval_s", "window_s", "timeout_ms", "servers", "sweep", "workers",
+    "presence_protocols", "presence_inactive_after_s",
+]

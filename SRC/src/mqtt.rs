@@ -61,7 +61,7 @@ pub struct Bus {
 
 impl Sink for Bus {
     fn put(&self, topic: String, payload: Vec<u8>, retain: bool) {
-        let _ = self.client.publish(topic, QoS::AtLeastOnce, retain, payload);
+        apk_plugin_runner::loopback::published(self.client.publish(topic, QoS::AtLeastOnce, retain, payload).is_ok());
     }
 }
 
@@ -78,7 +78,7 @@ impl Bus {
                 && let Some(client) = on_connack.get()
             {
                 for (topic, payload, retain) in held() {
-                    let _ = client.try_publish(topic, QoS::AtLeastOnce, retain, payload);
+                    apk_plugin_runner::loopback::published(client.try_publish(topic, QoS::AtLeastOnce, retain, payload).is_ok());
                 }
             }
         });

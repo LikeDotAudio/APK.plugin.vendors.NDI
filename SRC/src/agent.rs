@@ -120,6 +120,7 @@ pub fn run_discovery_agent(mqtt_host: &str, mqtt_port: u16) {
         Ok(s) => s,
         Err(why) => {
             eprintln!("🛑 [{MODULE}] config: {why}");
+            apk_plugin_runner::loopback::fatal(format!("config: {why}"));
             return;
         }
     };
@@ -235,6 +236,18 @@ fn departed(previous: &BTreeSet<String>, now: &BTreeSet<String>) -> Vec<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The manifest the binary compiles in parses, declares the loopback port
+    /// and lists every key of config.ini's [ndi] as read (ROAD-3472).
+    #[test]
+    fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
+        let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
+        assert_eq!(manifest.name, "ndi");
+        assert_eq!(manifest.telemetry_port, 8202);
+        let config = apk_plugin_runner::ini_to_json(include_str!("../config.ini"));
+        let keys: Vec<&str> = config["ndi"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(manifest.unread_config_keys(keys), Some(0), "an [ndi] key nothing reads");
+    }
 
     #[test]
     fn the_compiled_in_config_loads() {

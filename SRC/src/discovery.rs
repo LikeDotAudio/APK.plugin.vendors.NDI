@@ -191,6 +191,9 @@ pub fn browse_mdns(window: Duration) -> Result<Vec<NdiSource>, String> {
         let ServiceEvent::ServiceResolved(info) = event else {
             continue;
         };
+        // TRAFFIC, counted for the loopback telemetry (ROAD-3472): a sender
+        // answered the _ndi._tcp browse.
+        apk_plugin_runner::loopback::packet_received();
 
         let full_name = instance_from_fullname(info.get_fullname());
         if full_name.is_empty() {
@@ -283,6 +286,8 @@ impl DiscoveryServer {
             },
             Ok(address) => match TcpStream::connect_timeout(&address, timeout) {
                 Ok(stream) => {
+                    // TRAFFIC (ROAD-3472): the Discovery Server answered.
+                    apk_plugin_runner::loopback::packet_received();
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                     ServerHealth {
                         server: self.clone(),
@@ -432,6 +437,8 @@ pub fn sweep_unchecked(
                     };
                     let address = SocketAddr::new(IpAddr::V4(ip), port);
                     if let Ok(stream) = TcpStream::connect_timeout(&address, timeout) {
+                        // TRAFFIC (ROAD-3472): a host accepted the sweep's connect.
+                        apk_plugin_runner::loopback::packet_received();
                         let _ = stream.shutdown(std::net::Shutdown::Both);
                         found
                             .lock()
