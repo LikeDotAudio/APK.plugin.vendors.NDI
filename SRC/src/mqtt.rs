@@ -115,7 +115,7 @@ impl Bus {
 fn put_source(client: &impl Sink, id: &str, key: &str, payload: Vec<u8>) {
     match vendors_ndi::source_field(id, key) {
         Ok(topic) => client.put(topic, payload, true),
-        Err(e) => eprintln!("⚠️  [NDI] source {id:?}: no topic for {key} — {e}"),
+        Err(e) => apk_plugin_runner::elog!(warn, "⚠️  [NDI] source {id:?}: no topic for {key} — {e}"),
     }
 }
 
@@ -176,7 +176,7 @@ pub fn publish_server(client: &impl Sink, health: &ServerHealth) {
     for (key, value) in SERVER_KEYS.iter().zip(values) {
         match vendors_ndi::server_field(&segment, key) {
             Ok(topic) => client.put(topic, value.into_bytes(), true),
-            Err(e) => eprintln!("⚠️  [NDI] server {segment:?}: no topic for {key} — {e}"),
+            Err(e) => apk_plugin_runner::elog!(warn, "⚠️  [NDI] server {segment:?}: no topic for {key} — {e}"),
         }
     }
 }

@@ -119,7 +119,7 @@ pub fn run_discovery_agent(mqtt_host: &str, mqtt_port: u16) {
     let settings = match Settings::load() {
         Ok(s) => s,
         Err(why) => {
-            eprintln!("🛑 [{MODULE}] config: {why}");
+            apk_plugin_runner::elog!(error, "🛑 [{MODULE}] config: {why}");
             apk_plugin_runner::loopback::fatal(format!("config: {why}"));
             return;
         }
@@ -158,7 +158,7 @@ fn publications_of(account: Result<AgentReport, TopicError>) -> mqtt::Statements
     match account.and_then(|a| a.publications()) {
         Ok(entries) => entries,
         Err(e) => {
-            eprintln!("⚠️ [{MODULE}] agent state not stated: {e}");
+            apk_plugin_runner::elog!(warn, "⚠️ [{MODULE}] agent state not stated: {e}");
             Vec::new()
         }
     }
@@ -191,7 +191,7 @@ fn one_pass(client: &impl mqtt::Sink, settings: &Settings, previous: &BTreeSet<S
     let (mdns, mdns_error) = match discovery::browse_mdns(settings.window) {
         Ok(found) => (found, None),
         Err(e) => {
-            eprintln!("⚠️ [{MODULE}] {e}");
+            apk_plugin_runner::elog!(warn, "⚠️ [{MODULE}] {e}");
             (Vec::new(), Some(e.to_string()))
         }
     };
@@ -204,7 +204,7 @@ fn one_pass(client: &impl mqtt::Sink, settings: &Settings, previous: &BTreeSet<S
                 swept.extend(found);
             }
             Err(e) => {
-                eprintln!("⚠️ [{MODULE}] sweep: {e}");
+                apk_plugin_runner::elog!(warn, "⚠️ [{MODULE}] sweep: {e}");
                 sweep_errors.push(e.to_string());
             }
         }
