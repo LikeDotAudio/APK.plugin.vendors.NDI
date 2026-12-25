@@ -29,7 +29,7 @@ The root is `vendors_ndi::TOPIC_ROOT` from `apkaudio-contracts`, `APK.audio/Syst
 
 ## Files
 
-`ndi-config.v1.json` (`src/access.rs:15`), found at `$NDI_CONFIG_FILE`, `~/.ndi/` or the Windows paths (`src/access.rs:282`). List keys and flag keys: `ndi.machinename`, `ndi.networks.discovery`, `ndi.networks.ips`, `ndi.groups.send`, `ndi.groups.recv`, `ndi.multicast.*`, `ndi.unicast.send.enable`, `ndi.rudp.send.enable`, `ndi.tcp.send.enable` (`src/access.rs:21`).
+`ndi-config.v1.json` (`src/access.rs:15`), found at `$NDI_CONFIG_FILE`, `$HOME/.ndi/`, or on Windows `%ProgramData%\NDI\`, `%ProgramData%\NewTek\NDI\` and `%APPDATA%\NewTek\NDI\` (`src/access.rs:282-297`). List keys and flag keys: `ndi.machinename`, `ndi.networks.discovery`, `ndi.networks.ips`, `ndi.groups.send`, `ndi.groups.recv`, `ndi.multicast.*`, `ndi.unicast.send.enable`, `ndi.rudp.send.enable`, `ndi.tcp.send.enable` (`src/access.rs:21`).
 
 ## Command-line tools
 
