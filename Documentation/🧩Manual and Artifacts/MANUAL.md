@@ -69,7 +69,7 @@ The tool changes only the keys that you give. It keeps every other key.
 
 ## Limits
 
-- The NDI stream protocol is closed. The repository has no NDI SDK, so it never decodes a frame.
+- NDI uses a closed stream protocol. The repository has no NDI SDK, so it never decodes a frame.
 - The bandwidth figures are the planning figures of NDI, not measurements.
 - One pass runs every 30 seconds.
 
