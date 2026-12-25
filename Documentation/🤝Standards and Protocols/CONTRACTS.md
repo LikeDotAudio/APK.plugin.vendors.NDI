@@ -67,4 +67,30 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | Loopback telemetry | `GET /status` and `GET /telemetry` on `127.0.0.1:8202`; `APK_TELEMETRY_PORT` moves it, `0` turns it off | `SRC` `agent.toml` `[telemetry]`, `DISCOVERY.Engine/SRC/RUNNER/src/loopback.rs:53` |
 | Presence, retained | `APK.audio/Discovery/ndi/{deviceId}`, plus a `presence_topic` leaf beside each device | `DISCOVERY.Engine/SRC/RUNNER/src/presence/mod.rs:4` |
 
+## Additions from the line-by-line audit
+
+Paths follow the convention at the top of this page.
+
+### Agent, files and tools
+
+| Contract | Detail | Kept at |
+|---|---|---|
+| Settings keys | `interval_s`, `window_s`, `timeout_ms`, `servers`, `sweep`, `workers`; `APK_PLUGIN_CONFIG` overlays | `src/agent.rs:67`, `:95` |
+| Config file | saved through `.ndi-config.v1.json.<pid>.tmp` then renamed; a policy file is JSON | `src/access.rs:218`, `:282-296` |
+| Sweep | ports 5960 to 5970; `workers` 1 to 256 | `src/discovery.rs:23-40`, `:384` |
+| mDNS TXT | `groups` | `src/discovery.rs` |
+| Publication rules | retained QoS 1; offline publishes `online` = false and empties the keys that are not kept | `src/mqtt.rs:125-175` |
+| Presence | class `Video Source` | `src/lib.rs:44-53` |
+| Host file | `/proc/net/route` | `src/discovery.rs:465` |
+| Exit codes | `ndi-access` 0, 1, 2; `ndi-discovery` 1 when unreachable | `src/bin/ndi-access.rs`, `src/bin/ndi-discovery.rs` |
+| Container | profile `vendors`, host network, binary `apk-ndi` | `Docker/docker-compose.yml` |
+
+## Audit coverage
+
+**Read line by line** (16 files): `.gitignore`, `Docker/docker-compose.yml`, `SRC/Cargo.toml`, `SRC/agent.toml`, `SRC/config.ini`, `SRC/src/access.rs`, `SRC/src/agent.rs`, `SRC/src/bin/apk-ndi.rs`, `SRC/src/bin/ndi-access.rs`, `SRC/src/bin/ndi-discovery.rs`, `SRC/src/bin/ndi-validate.rs`, `SRC/src/discovery.rs`, `SRC/src/lib.rs`, `SRC/src/mqtt.rs`, `SRC/src/self_test.rs`, `SRC/src/validate.rs`.
+
+Limit of that reading: blank lines, comment-only `//` lines, lines that hold only a closing bracket, and inline `#[cfg(test)]` modules were left out. A line was cut at 300 characters.
+
+**Not read:** `.github/workflows/ci.yml`.
+
 *Part of APK.audio. MIT Licence.*
